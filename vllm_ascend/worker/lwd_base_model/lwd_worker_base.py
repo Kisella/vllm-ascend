@@ -59,6 +59,7 @@ class LwdWorkerBase(NPUWorker):
             connections=connections,
             worker_rank=self.rank,
             startup_timeout_s=lwd_config.topology.control_plane.handshake_timeout_s,
+            watchdog_enabled=False,
         )
         self._lwd_observability_owner = True
 
