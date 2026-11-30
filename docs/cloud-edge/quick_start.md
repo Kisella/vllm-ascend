@@ -73,7 +73,37 @@ docker run -itd --privileged \
 
 - 网络部署完成，需要分别配置边云服务器业务面和参数面网卡互通
 
-(2) 边云全局共享的静态角色注册表创建
+(2) 边云模型权重切分
+
+边云推理时两侧只加载本方需要的权重：边侧保留 embedding、lm_head 与多模态编码，云侧保留 decoder 层、最终 norm 与 MTP。使用镜像内自带的离线切分脚本，将完整权重目录切分为两个自洽的裁剪目录（按张量名筛选重排，不按文件拷贝）。
+
+边侧服务器执行以下命令：
+
+```commandline
+export SRC=/home/weight/Qwen3.6‑27B            # 源模型目录（完整权重）
+export DST=/home/weight/Qwen3.6‑27B-edge       # 切分后目录
+python /vllm-workspace/vllm/scripts/lwd/split_lwd_checkpoint.py \
+    --src $SRC --dst ${DST} --role edge --max-shard-gb 4    # max-shard-gb可指定safetensors的大小(GB)
+```
+
+云侧服务器执行以下命令：
+
+```commandline
+export SRC=/home/weight/Qwen3.6‑27B            # 源模型目录（完整权重）
+export DST=/home/weight/Qwen3.6‑27B-cloud      # 切分后目录
+python /vllm-workspace/vllm/scripts/lwd/split_lwd_checkpoint.py \
+    --src $SRC --dst ${DST} --role cloud --max-shard-gb 4   # max-shard-gb可指定safetensors的大小(GB)
+```
+
+说明：
+
+- 两侧分别按本方角色切分。若只在一侧持有完整权重，可在该侧切分出两个目录后，将对端裁剪目录拷贝到对端服务器。
+- 参数说明：`--src` 为完整权重目录，切分期间会做只读校验，源被修改即中止；`--dst` 为输出目录，不能与 `--src` 相同；`--role` 为切分角色，取值 `edge` 或 `cloud`；`--max-shard-gb` 为单个输出分片的大小上限（单位 GiB）。
+- 建议先加 `--dry-run` 只打印保留/丢弃计划，确认无误后再实际切分。
+- 脚本对未归类张量 fail-fast：存在规则未覆盖的张量时直接报错退出（退出码 3），不会静默丢弃；此时需用 `--keep-prefix` 或 `--keep-name-regex` 显式归类后再切分。
+- 裁剪目录与完整权重同构，两侧启动时 `--model` 分别指向本方裁剪目录。
+
+(3) 边云全局共享的静态角色注册表创建
 
 创建yaml文件(边云服务器一致)
 ```commandline
@@ -110,7 +140,7 @@ instance_links:
 - edge: 0
   cloud: 0
 ```
-(3) 边云协同服务部署
+(4) 边云协同服务部署
 
 进入容器后，执行以下命令启动服务。
 
@@ -149,7 +179,7 @@ export VLLM_ENGINE_READY_TIMEOUT_S=1800
 export ASCEND_RT_VISIBLE_DEVICES=1
 
 # ========== 启动命令 ==========
-vllm serve <model_path> \
+vllm serve <edge_model_path> \
     --host 0.0.0.0 \
     --port <port> \
     --master-addr <边侧业务面IP> \
@@ -204,7 +234,7 @@ export VLLM_ENGINE_READY_TIMEOUT_S=1800
 export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 
 # ========== 启动命令 ==========
-vllm serve model_path \
+vllm serve <cloud_model_path> \
     --host 0.0.0.0 \
     --port <port> \
     --master-addr <边侧业务面IP> \
