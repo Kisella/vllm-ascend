@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from functools import wraps
 from typing import Any, cast
 
@@ -169,7 +170,19 @@ class GroupCoordinatorPatch(GroupCoordinator):
             elif self.backend == "hccl" and self.rank in ranks:
                 self._unshared_hccl_groups.append(device_group)
 
-            cpu_group = torch.distributed.new_group(ranks, backend="gloo") if create_cpu_group else None
+            if create_cpu_group:
+                # GLOO_FIXPORT_TAG labels the libgloofixport bind log with the
+                # group being built. new_group constructs the gloo listener
+                # synchronously (bind+listen inside ProcessGroupGloo), so the
+                # value read at bind() time names this group; try/finally keeps
+                # the env clean if the group construction raises.
+                os.environ["GLOO_FIXPORT_TAG"] = f"{self.group_name}:{ranks}"
+                try:
+                    cpu_group = torch.distributed.new_group(ranks, backend="gloo")
+                finally:
+                    os.environ.pop("GLOO_FIXPORT_TAG", None)
+            else:
+                cpu_group = None
             if self.rank in ranks:
                 if create_cpu_group:
                     self.ranks = ranks
