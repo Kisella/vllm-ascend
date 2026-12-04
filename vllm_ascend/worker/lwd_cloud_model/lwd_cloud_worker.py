@@ -412,7 +412,8 @@ class LwdCloudWorker(LwdWorkerBase):
                 self._lwd_up_src_ranks[connection_id] = get_tp_group().ranks[0]
 
         if not lwd_host_channels.lwd_host_has_io():
-            # A sidecar endpoint owns daemon IOs, not an engine-side listener.
+            # Endpoint ownership is IO ownership; sidecar keeps listeners in
+            # the daemon rather than in this Worker process.
             return None  # not the endpoint Worker; state already extended
         result = lwd_host_channels.lwd_add_runtime_connection(conn)
         if result is True:
