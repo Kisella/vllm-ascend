@@ -20,6 +20,7 @@
 import copy
 import gc
 import logging
+import os
 from contextlib import AbstractContextManager, nullcontext
 from fnmatch import filter as fnmatch_filter
 from types import NoneType
@@ -156,6 +157,32 @@ class _V1ModelRunnerFactory:
 
 
 NPUModelRunner = _V1ModelRunnerFactory()
+
+
+def _init_gloo_fixport_env(vllm_config: VllmConfig, rank: int) -> None:
+    """Export this host's gloo fixport band for the preloaded bind shim.
+
+    The band resolves from the LWD topology yaml (device comm only; host
+    comm resolves None and exports nothing, leaving the shim bypassed).
+    The shim reads GLOO_FIXPORT_BASE/SPAN lazily at bind() time, so
+    exporting here — right before the world group's gloo new_group — is
+    in time even though the shim was loaded at process start.
+    """
+    lwd_config = vllm_config.lwd_config
+    if lwd_config is None:
+        return
+    band = lwd_config.topology.gloo_fixport_of_rank(rank)
+    if band is None:
+        return
+    base, span = band
+    os.environ["GLOO_FIXPORT_BASE"] = str(base)
+    os.environ["GLOO_FIXPORT_SPAN"] = str(span)
+    logger.info(
+        "[lwd-gloofix] rank=%d world gloo band [%d, %d) from topology",
+        rank,
+        base,
+        base + span,
+    )
 
 
 class NPUWorker(WorkerBase):
@@ -1441,6 +1468,7 @@ class NPUWorker(WorkerBase):
 
     def _init_worker_distributed_environment(self) -> None:
         """Initialize the distributed environment."""
+        _init_gloo_fixport_env(self.vllm_config, self.rank)
         init_batch_invariance()
         init_distributed_environment(
             self.parallel_config.world_size, self.rank, self.distributed_init_method, self.local_rank, "hccl"
