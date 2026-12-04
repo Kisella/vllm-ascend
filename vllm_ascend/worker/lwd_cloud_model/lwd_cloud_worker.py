@@ -939,9 +939,7 @@ class LwdCloudWorker(LwdWorkerBase):
 
     @torch.inference_mode()
     def sample_tokens(self, grammar_output: GrammarOutput) -> ModelRunnerOutput | AsyncModelRunnerOutput:
-        _t0 = time.monotonic()
         output = super().sample_tokens(grammar_output)
-        _t_sample = time.monotonic()
         # rank-replay DOWN: send the hidden packet (channel-async,
         # in-stream ordered). The executor output thread harvests each
         # connection's device meta behind its per-step ready event, keeping
@@ -960,12 +958,6 @@ class LwdCloudWorker(LwdWorkerBase):
                 req_ids = payload.req_ids
                 seqno = self._lwd_next_down_seqno(connection)
                 if connection in self._lwd_early_recv_connections:
-                    lwd_logger.info(
-                        "[Lwd][cloud-worker] DOWN send connection=%s seqno=%d numel=%d",
-                        connection,
-                        seqno,
-                        hidden.numel(),
-                    )
                     lwd_get_data_plane().submit_send(
                         LwdTransferRequest(
                             channel=LwdChannelType.DOWN,
@@ -987,15 +979,6 @@ class LwdCloudWorker(LwdWorkerBase):
                 carrier = (meta_dev, seg_lens_host, req_ids, hidden.numel(), seqno, connection)
                 carriers.append(carrier)
                 ready_events[connection] = ready_event
-                lwd_logger.info(
-                    "[Lwd][perf] cloud-step connection=%s seqno=%d sample=%.2f send=%.2f total=%.2fms rows=%d",
-                    connection,
-                    seqno,
-                    (_t_sample - _t0) * 1000,
-                    (time.monotonic() - _t_sample) * 1000,
-                    (time.monotonic() - _t0) * 1000,
-                    hidden.shape[0],
-                )
             if is_driver and output is not None:
                 target = output.get_model_runner_output() if isinstance(output, AsyncModelRunnerOutput) else output
                 target.lwd_down_carriers = carriers
