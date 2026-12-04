@@ -13,7 +13,6 @@ runner class at init_device when ``lwd_config`` is set.
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
@@ -907,7 +906,6 @@ class LwdCloudModelRunner(LwdBaseModelRunner):
         layout: LwdUpPayloadLayout,
     ) -> None:
         """Submit host embeddings and tail segments on the dedicated H2D stream."""
-        started = time.monotonic()
         hidden_size = layout.hidden_size
         total_rows = sum(window.rows for window in plan)
         stream = self._lwd_h2d_stream()
@@ -944,12 +942,6 @@ class LwdCloudModelRunner(LwdBaseModelRunner):
             )
         for window in plan:
             stager.consume(window.req_id, window.rows)
-        lwd_logger.info(
-            "[Lwd][cloud-runner] CONSUME rows=%d reqs=%d stage=%.2fms",
-            sum(window.rows for window in plan),
-            len(plan),
-            (time.monotonic() - started) * 1000,
-        )
 
     def _lwd_verify_staged_plan(
         self,
@@ -1311,7 +1303,6 @@ class LwdCloudModelRunner(LwdBaseModelRunner):
           (hidden_packet, meta_dev, seg_lens_host, ready_event, req_ids)
         or None (no in-flight requests this step).
         """
-        _t0 = time.monotonic()
         sampled = sampler_output.sampled_token_ids
         if sampled is None or sampled.dim() != 2 or logits is None:
             return []
@@ -1385,14 +1376,6 @@ class LwdCloudModelRunner(LwdBaseModelRunner):
                 n_req = sum(1 for i in range(len(batch_req_ids)) if group_valid[i])
                 counts_dev = torch.ones(n_req, dtype=torch.int32, device=logits.device)
                 meta_dev = torch.cat(ranks_list + [counts_dev, counts_dev])
-            selection_done = time.monotonic()
-            lwd_logger.info(
-                "[Lwd][perf] collect connection=%s rows=%d rank=%.2f total=%.2fms",
-                connection,
-                hidden_packet.shape[0],
-                (selection_done - _t0) * 1000,
-                (time.monotonic() - _t0) * 1000,
-            )
             payloads.append(
                 LwdDownPayload(
                     connection,
