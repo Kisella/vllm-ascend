@@ -16,14 +16,18 @@
 from __future__ import annotations
 
 import logging
-import os
 from functools import wraps
 from typing import Any, cast
 
 import torch
 import vllm
 from torch.distributed import Backend
-from vllm.distributed.parallel_state import GroupCoordinator, _get_unique_name, _register_group
+from vllm.distributed.parallel_state import (
+    GroupCoordinator,
+    _get_unique_name,
+    _register_group,
+    gloo_fixport_tag,
+)
 
 from vllm_ascend.distributed.device_communicators.npu_communicator import NPUCommunicator
 from vllm_ascend.patch.worker._hccl_pg_registry import HcclPgKey, HcclPgRegistry, make_hccl_pg_key
@@ -171,16 +175,11 @@ class GroupCoordinatorPatch(GroupCoordinator):
                 self._unshared_hccl_groups.append(device_group)
 
             if create_cpu_group:
-                # GLOO_FIXPORT_TAG labels the libgloofixport bind log with the
-                # group being built. new_group constructs the gloo listener
-                # synchronously (bind+listen inside ProcessGroupGloo), so the
-                # value read at bind() time names this group; try/finally keeps
-                # the env clean if the group construction raises.
-                os.environ["GLOO_FIXPORT_TAG"] = f"{self.group_name}:{ranks}"
-                try:
+                # The tag mechanism is platform-independent and lives in vllm
+                # core; this patch only re-applies it because it overrides the
+                # core's group-creation loop for the HCCL registry.
+                with gloo_fixport_tag(self.group_name, ranks):
                     cpu_group = torch.distributed.new_group(ranks, backend="gloo")
-                finally:
-                    os.environ.pop("GLOO_FIXPORT_TAG", None)
             else:
                 cpu_group = None
             if self.rank in ranks:
