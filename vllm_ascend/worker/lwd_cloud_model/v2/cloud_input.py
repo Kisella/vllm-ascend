@@ -306,7 +306,9 @@ class LwdAscendCloudInputAssembler(LwdCloudInputAssembler):
                     self._lwd_image_spans.get(window.req_id, []),
                     embeds,
                 )
-                self.lwd_engram_inputs.write_prompt_hashes(window.req_index, output, hashes)
+                # The output rows are the view's: global under PCP, where the
+                # Engram state keeps them until it gathers this rank's rows.
+                self.lwd_engram_inputs.write_prompt_hashes(window.req_id, output, hashes, view.pcp_layout)
             row += window.rows
 
     def _decode_expert_ids(self, seg: torch.Tensor, rows: int) -> torch.Tensor:
