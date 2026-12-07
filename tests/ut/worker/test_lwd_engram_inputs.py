@@ -421,3 +421,37 @@ def test_pcp_full_decode_graph_locates_requests_in_the_rank_local_rows(
 
     assert full["engram_query_start_loc"].tolist() == [0, 1, 2]
     assert full["engram_valid_token_count"].item() == 2
+
+
+def test_embed_lookup_replicates_the_index_over_the_pcp_group(monkeypatch) -> None:
+    """With the PCP x TP vocabulary sharding one TP group holds only part of the
+    vocabulary: the other PCP rank's shard joins the index at load time, so the
+    lookup answers for it alone."""
+    table = torch.tensor([[0.0, 1.0], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]], dtype=torch.bfloat16)
+    other_shard = LwdEmbedLookup(table[2:], vocab_start=2, vocab_size=4)
+    other_index = np.stack(
+        [other_shard._device_digests.numpy(), other_shard._device_ids.numpy()],
+        axis=1,
+    )
+    gathers = []
+
+    def all_gather_object(gathered, local, *, group):
+        gathers.append(group)
+        gathered[:] = [local, other_index] if group == "pcp" else [local]
+
+    monkeypatch.setattr("torch.distributed.is_initialized", lambda: True)
+    monkeypatch.setattr("torch.distributed.all_gather_object", all_gather_object)
+    monkeypatch.setattr(
+        "vllm.distributed.get_tp_group",
+        lambda: SimpleNamespace(world_size=1, device_group="tp"),
+    )
+    monkeypatch.setattr(
+        "vllm.distributed.get_pcp_group",
+        lambda: SimpleNamespace(world_size=2, device_group="pcp"),
+    )
+    lookup = LwdEmbedLookup(table[:2], vocab_start=0, vocab_size=4)
+
+    ids = lookup.lookup(torch.stack([table[0], table[2], table[1] + 1]))
+
+    assert ids.tolist() == [0, 2, LWD_NO_EMBED_ROW]
+    assert gathers == ["pcp"]
