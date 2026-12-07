@@ -55,9 +55,11 @@ __all__ = [
 ]
 
 # Fail-fast budget; public because the caller logs it in failure messages.
-# Far above a healthy rendezvous, with headroom for a temporarily degraded
-# link rather than a wedged one.
-LWD_PROBE_TIMEOUT_S = 30.0
+# Edge and cloud services start as separate launches; the peer's process may
+# still be booting when this side begins probing, so the budget must cover the
+# cross-side startup skew (observed ~1 min in 2E2C bring-up), not just a
+# degraded-but-alive link.
+LWD_PROBE_TIMEOUT_S = 180.0
 _LWD_PROBE_POLL_INTERVAL_S = 0.02
 
 # Frame layout: 8 elements, self-describing, size-invariant (the warmup has
