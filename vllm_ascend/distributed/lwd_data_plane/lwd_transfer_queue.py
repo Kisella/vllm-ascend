@@ -16,7 +16,6 @@ from vllm.distributed.lwd.lwd_transfer_queue import (
 )
 from vllm.distributed.lwd.lwd_types import LwdChannelType, LwdTransferRequest
 from vllm.logger import logger
-from vllm.v1.lwd_observability import lwd_observability
 
 from vllm_ascend.distributed.lwd_data_plane import lwd_channels
 
