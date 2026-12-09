@@ -143,6 +143,21 @@ def test_reset_clears_the_planes_pending_skips_of_the_old_stream(plane: LwdDataP
     assert queue.executed == [0]
 
 
+def test_host_replays_pending_skip_through_the_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pending-skip replay must honor the host override's full signature."""
+    monkeypatch.setattr(plane_module, "_queue_class", lambda: _RecordingHostQueue)
+    plane = LwdDataPlane()
+    plane.skip_seqno(UP, seqno=0, op="recv", connection_id=CONNECTION)
+
+    plane.submit_recv(_recv(1))
+
+    queue = plane._queues[(CONNECTION, UP, "recv")]
+    assert isinstance(queue, _RecordingHostQueue)
+    assert queue.executed == [1]
+
+
 def test_reset_keeps_the_coming_back_connection_submittable(plane: LwdDataPlane) -> None:
     """A restart is not an abort: submissions on the connection must keep
     working after the reset (unlike abort_connection's failed marking)."""
