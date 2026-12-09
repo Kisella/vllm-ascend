@@ -223,6 +223,33 @@ def test_next_recv_waits_for_hccl_not_staging(npu_runtime: _NpuRuntime) -> None:
     assert first._staged_event not in npu_runtime.channel_stream.waits
 
 
+def test_normal_recv_preserves_direct_future_construction(
+    npu_runtime: _NpuRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Posted counting must not turn a normal future into a deferred bind."""
+    bind_calls: list[LwdTransferFuture] = []
+    original_bind = LwdTransferFuture._bind
+
+    def record_bind(future: LwdTransferFuture, **kwargs: Any) -> None:
+        bind_calls.append(future)
+        original_bind(future, **kwargs)
+
+    counts: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(LwdTransferFuture, "_bind", record_bind)
+    monkeypatch.setattr(
+        queue_module.lwd_observability,
+        "count",
+        lambda *args: counts.append(args),
+    )
+
+    future = _queue().submit(_request(recv_buffer=torch.arange(6)))
+
+    assert bind_calls == []
+    assert future._done_event is not None
+    assert [(call[1], call[2]) for call in counts] == [("DOWN", "RECV_POSTED")]
+
+
 def test_deferred_future_binds_staged_event(npu_runtime: _NpuRuntime) -> None:
     queue = _queue()
     deferred_slot = torch.arange(6)
