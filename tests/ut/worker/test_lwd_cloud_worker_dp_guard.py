@@ -486,7 +486,7 @@ def test_retire_endpoint_drops_early_recv_and_serve_pair(
     assert _NAMESPACE["data_plane"].removed_connections == [OWN_DP]
 
 
-def test_retire_endpoint_reports_host_retirement_failure(
+def test_retire_endpoint_without_local_io_is_idempotent_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     channels = _HostChannels(has_io=True, has_listener=False, retire_result=False)
@@ -499,7 +499,7 @@ def test_retire_endpoint_reports_host_retirement_failure(
 
     result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
 
-    assert result is False
+    assert result is True
     assert dropped == [OWN_DP]
     assert channels.retired == [OWN_DP]
     assert _NAMESPACE["data_plane"].removed_connections == [OWN_DP]

@@ -440,8 +440,9 @@ class LwdCloudWorker(LwdWorkerBase):
         the endpoint Worker retires its UCX serve pair and the early-recv
         half. The EngineCore calls this via ``collective_rpc`` like the
         build; the same trichotomy returns: None ``not my job`` (another
-        DP rank / a non-endpoint Worker), True (the endpoint retired its
-        IOs), False (the endpoint held none). Idempotent."""
+        DP rank / a non-endpoint Worker), True (the endpoint completed
+        retirement or confirmed there was no local IO), and exceptions for
+        actual failures. Confirming zero IO is idempotent success."""
         from vllm_ascend.distributed.lwd_data_plane.host import lwd_host_channels
 
         connection_id = conn.connection_id
@@ -461,7 +462,8 @@ class LwdCloudWorker(LwdWorkerBase):
             return None  # not the endpoint Worker; state already removed
         self._retire_connection_early_recv(connection_id)
         lwd_get_data_plane().remove_connection(connection_id)
-        return lwd_host_channels.lwd_retire_cloud_connection(conn)
+        lwd_host_channels.lwd_retire_cloud_connection(conn)
+        return True
 
     def lwd_remove_runtime_connection(
         self, connection_id: ConnectionId, timeout_s: float = _LWD_SHUTDOWN_TIMEOUT_S
