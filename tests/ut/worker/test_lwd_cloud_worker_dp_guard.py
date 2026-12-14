@@ -96,7 +96,11 @@ def _extract_worker() -> tuple[type, dict]:
             type_ignores=[],
         )
     )
+    data_plane = SimpleNamespace(removed_connections=[])
+    data_plane.remove_connection = data_plane.removed_connections.append
     namespace: dict = {
+        "data_plane": data_plane,
+        "lwd_get_data_plane": lambda: data_plane,
         "Any": object,
         "time": __import__("time"),
         "threading": __import__("threading"),
@@ -122,6 +126,11 @@ OWN_DP = _ConnectionId(1, 0, 0)
 OTHER_DP = _ConnectionId(1, 0, 1)
 
 
+@pytest.fixture(autouse=True)
+def _clear_data_plane_calls() -> None:
+    _NAMESPACE["data_plane"].removed_connections.clear()
+
+
 def _install_channels(monkeypatch: pytest.MonkeyPatch, channels: _HostChannels) -> None:
     """Satisfy the method's runtime import without loading the UCX stack."""
     for name in (
@@ -142,9 +151,10 @@ def _install_channels(monkeypatch: pytest.MonkeyPatch, channels: _HostChannels) 
     )
 
 
-def _worker(dp_idx: int) -> object:
+def _worker(dp_idx: int, *, endpoint: bool = True) -> object:
     worker = WorkerSmoke()
     worker._lwd_dp_idx = dp_idx
+    worker._lwd_is_early_recv_endpoint = endpoint
     worker._lwd_connections = ()
     worker._lwd_early_recv_connections = ()
     return worker
@@ -157,7 +167,7 @@ def test_other_dp_connection_is_skipped_without_state_extension(
     no serve-pair build, and a None result distinct from a refusal."""
     channels = _HostChannels(has_io=True, has_listener=True)
     _install_channels(monkeypatch, channels)
-    worker = _worker(dp_idx=0)
+    worker = _worker(dp_idx=0, endpoint=False)
 
     result = worker.lwd_build_runtime_connection(SimpleNamespace(connection_id=OTHER_DP))
 
@@ -174,7 +184,7 @@ def test_own_dp_connection_extends_state_on_every_worker(
     IO); it returns None rather than building a serve pair."""
     channels = _HostChannels(has_io=False, has_listener=False)
     _install_channels(monkeypatch, channels)
-    worker = _worker(dp_idx=0)
+    worker = _worker(dp_idx=0, endpoint=False)
 
     result = worker.lwd_build_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
 
@@ -441,7 +451,7 @@ def test_retire_non_endpoint_removes_state_without_touching_io(
 ) -> None:
     channels = _HostChannels(has_io=False, has_listener=False)
     _install_channels(monkeypatch, channels)
-    worker = _worker(dp_idx=0)
+    worker = _worker(dp_idx=0, endpoint=False)
     worker._lwd_connections = (OWN_DP,)
     worker._lwd_up_src_ranks = {OWN_DP: 0}
 
@@ -451,6 +461,7 @@ def test_retire_non_endpoint_removes_state_without_touching_io(
     assert worker._lwd_connections == ()
     assert worker._lwd_up_src_ranks == {}
     assert channels.retired == []
+    assert _NAMESPACE["data_plane"].removed_connections == []
 
 
 def test_retire_endpoint_drops_early_recv_and_serve_pair(
@@ -463,7 +474,7 @@ def test_retire_endpoint_drops_early_recv_and_serve_pair(
     worker._lwd_early_recv_connections = (OWN_DP,)
     worker._lwd_up_src_ranks = {OWN_DP: 0}
     dropped: list[_ConnectionId] = []
-    monkeypatch.setattr(worker, "drop_connection_early_recv", dropped.append, raising=False)
+    monkeypatch.setattr(worker, "_retire_connection_early_recv", dropped.append, raising=False)
 
     result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
 
@@ -472,6 +483,7 @@ def test_retire_endpoint_drops_early_recv_and_serve_pair(
     assert worker._lwd_connections == ()
     assert worker._lwd_up_src_ranks == {}
     assert channels.retired == [OWN_DP]
+    assert _NAMESPACE["data_plane"].removed_connections == [OWN_DP]
 
 
 def test_retire_endpoint_reports_host_retirement_failure(
@@ -483,10 +495,25 @@ def test_retire_endpoint_reports_host_retirement_failure(
     worker._lwd_connections = (OWN_DP,)
     worker._lwd_early_recv_connections = (OWN_DP,)
     dropped: list[_ConnectionId] = []
-    monkeypatch.setattr(worker, "drop_connection_early_recv", dropped.append, raising=False)
+    monkeypatch.setattr(worker, "_retire_connection_early_recv", dropped.append, raising=False)
 
     result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
 
     assert result is False
     assert dropped == [OWN_DP]
     assert channels.retired == [OWN_DP]
+    assert _NAMESPACE["data_plane"].removed_connections == [OWN_DP]
+
+
+def test_last_io_endpoint_can_rebuild_after_retirement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    channels = _HostChannels(has_io=False, has_listener=False)
+    _install_channels(monkeypatch, channels)
+    worker = _worker(dp_idx=0)
+
+    result = worker.lwd_build_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
+
+    assert result is True
+    assert worker._lwd_connections == (OWN_DP,)
+    assert channels.built == [OWN_DP]
