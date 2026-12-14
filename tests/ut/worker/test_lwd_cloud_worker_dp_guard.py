@@ -32,11 +32,15 @@ class _ConnectionId:
 
 
 class _HostChannels:
-    def __init__(self, *, has_io: bool, has_listener: bool) -> None:
+    def __init__(
+        self, *, has_io: bool, has_listener: bool, retire_result: bool = True
+    ) -> None:
         self._UCX_IOS = {0: object()} if has_io else {}
         self._UCX_LISTENERS = {0: object()} if has_listener else {}
         self.built: list[_ConnectionId] = []
         self.reset: list[_ConnectionId] = []
+        self.retired: list[_ConnectionId] = []
+        self.retire_result = retire_result
 
     def lwd_host_has_io(self) -> bool:
         return bool(self._UCX_IOS)
@@ -51,12 +55,17 @@ class _HostChannels:
     def lwd_reset_peer_connection(self, connection: _ConnectionId) -> None:
         self.reset.append(connection)
 
+    def lwd_retire_cloud_connection(self, conn: SimpleNamespace) -> bool:
+        self.retired.append(conn.connection_id)
+        return self.retire_result
+
 
 def _extract_worker() -> tuple[type, dict]:
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "LwdCloudWorker")
     method_names = {
         "lwd_build_runtime_connection",
+        "lwd_retire_runtime_connection",
         "lwd_attach_runtime_connection_mqs",
         "lwd_remove_runtime_connection",
         "lwd_reset_peer_connection",
@@ -408,3 +417,76 @@ def test_dynamic_all_failed_connections_do_not_kill_early_recv_thread(
     worker._lwd_early_recv_loop()
 
     assert events == ["sleep"]
+
+
+def test_retire_other_dp_keeps_worker_state_untouched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    channels = _HostChannels(has_io=True, has_listener=False)
+    _install_channels(monkeypatch, channels)
+    worker = _worker(dp_idx=0)
+    worker._lwd_connections = (OWN_DP,)
+    worker._lwd_up_src_ranks = {OWN_DP: 0}
+
+    result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OTHER_DP))
+
+    assert result is None
+    assert worker._lwd_connections == (OWN_DP,)
+    assert worker._lwd_up_src_ranks == {OWN_DP: 0}
+    assert channels.retired == []
+
+
+def test_retire_non_endpoint_removes_state_without_touching_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    channels = _HostChannels(has_io=False, has_listener=False)
+    _install_channels(monkeypatch, channels)
+    worker = _worker(dp_idx=0)
+    worker._lwd_connections = (OWN_DP,)
+    worker._lwd_up_src_ranks = {OWN_DP: 0}
+
+    result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
+
+    assert result is None
+    assert worker._lwd_connections == ()
+    assert worker._lwd_up_src_ranks == {}
+    assert channels.retired == []
+
+
+def test_retire_endpoint_drops_early_recv_and_serve_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    channels = _HostChannels(has_io=True, has_listener=False)
+    _install_channels(monkeypatch, channels)
+    worker = _worker(dp_idx=0)
+    worker._lwd_connections = (OWN_DP,)
+    worker._lwd_early_recv_connections = (OWN_DP,)
+    worker._lwd_up_src_ranks = {OWN_DP: 0}
+    dropped: list[_ConnectionId] = []
+    monkeypatch.setattr(worker, "drop_connection_early_recv", dropped.append, raising=False)
+
+    result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
+
+    assert result is True
+    assert dropped == [OWN_DP]
+    assert worker._lwd_connections == ()
+    assert worker._lwd_up_src_ranks == {}
+    assert channels.retired == [OWN_DP]
+
+
+def test_retire_endpoint_reports_host_retirement_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    channels = _HostChannels(has_io=True, has_listener=False, retire_result=False)
+    _install_channels(monkeypatch, channels)
+    worker = _worker(dp_idx=0)
+    worker._lwd_connections = (OWN_DP,)
+    worker._lwd_early_recv_connections = (OWN_DP,)
+    dropped: list[_ConnectionId] = []
+    monkeypatch.setattr(worker, "drop_connection_early_recv", dropped.append, raising=False)
+
+    result = worker.lwd_retire_runtime_connection(SimpleNamespace(connection_id=OWN_DP))
+
+    assert result is False
+    assert dropped == [OWN_DP]
+    assert channels.retired == [OWN_DP]
