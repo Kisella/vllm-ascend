@@ -15,6 +15,7 @@ present) plus the shared data-plane handle.
 from __future__ import annotations
 
 from vllm.v1.lwd_observability import lwd_observability
+from vllm.v1.lwd_observability.lwd_index_guard import install_lwd_index_guard
 
 from vllm_ascend.distributed.lwd_data_plane.lwd_data_plane import (
     lwd_get_data_plane,
@@ -35,6 +36,10 @@ class LwdWorkerBase(NPUWorker):
     def init_device(self) -> None:
         super().init_device()
         self._init_lwd_observability()
+        # Opt-in diagnostics (VLLM_LWD_INDEX_GUARD=1): a device index outside
+        # its dimension raises at that call instead of as a vector-core assert
+        # at the next host synchronisation.
+        install_lwd_index_guard()
         self._init_payload_scrambler()
         # Shared handle to the LWD data-plane singleton; both workers talk
         # to the UP/DOWN channels through it.
