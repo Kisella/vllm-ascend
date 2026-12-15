@@ -96,6 +96,8 @@ class _FakeIo:
 # The scale-line tests patch the fakes by their older names.
 _Io = _FakeIo
 _Listener = _FakeListener
+# (backend, cloud_id, dp_idx): the listener registry is keyed by backend.
+_LISTENER_KEY = ("uct", 0, 0)
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +124,7 @@ def _cloud_share_topology(*, sidecar: bool = False) -> LwdTopology:
         {
             "deployment": {
                 "mode": 0,
-                "scene": "cloud_share",
+                "scene": "lwd_cluster",
                 "edges_num": 2,
                 "clouds_num": 1,
                 "data_plane_comm": "host",
@@ -185,14 +187,14 @@ def _instance(identity: int, prefix: str, *, cloud: bool) -> dict[str, Any]:
 
 
 def _host_config(role: str, *, deployment: str = "in_process") -> LwdConfig:
-    """cloud_share (2 edges, 1 cloud) and lwd_cluster (1 edge, 2 clouds)."""
+    """lwd_cluster with two edges and one cloud, or one edge and two clouds."""
     edges = 2 if role == "cloud" else 1
     clouds = 1 if role == "cloud" else 2
     topology = LwdTopology.from_dict(
         {
             "deployment": {
                 "mode": 0,
-                "scene": "cloud_share" if role == "cloud" else "lwd_cluster",
+                "scene": "lwd_cluster",
                 "edges_num": edges,
                 "clouds_num": clouds,
                 "data_plane_comm": "host",
@@ -211,7 +213,7 @@ def _host_config(role: str, *, deployment: str = "in_process") -> LwdConfig:
 
 
 def _single_instance_config(role: str, *, dp_count: int = 2) -> LwdConfig:
-    """single_instance host layout: one edge, one cloud, several DPs."""
+    """Host layout of one edge, one cloud and several DPs."""
 
     def instance(identity: int, prefix: str, *, cloud: bool) -> dict[str, Any]:
         dps: list[dict[str, Any]] = []
@@ -230,7 +232,7 @@ def _single_instance_config(role: str, *, dp_count: int = 2) -> LwdConfig:
         {
             "deployment": {
                 "mode": 0,
-                "scene": "single_instance",
+                "scene": "lwd_cluster",
                 "edges_num": 1,
                 "clouds_num": 1,
                 "data_plane_comm": "host",
@@ -248,23 +250,7 @@ def _single_instance_config(role: str, *, dp_count: int = 2) -> LwdConfig:
 def _edge_share_config() -> LwdConfig:
     """edge_share: one physical edge engine serves two logical edges, each
     connected to its own cloud DP over a one-to-one instance link."""
-    topology = LwdTopology.from_dict(
-        {
-            "deployment": {
-                "mode": 0,
-                "scene": "edge_share",
-                "edges_num": 2,
-                "clouds_num": 2,
-                "data_plane_comm": "host",
-                "data_plane_host": {"down_buffer_size": 32},
-            },
-            "feature_ctrl": {"enable_early_recv": False},
-            "edges": [_instance(identity, "10.0.0", cloud=False) for identity in range(2)],
-            "clouds": [_instance(identity, "10.1.0", cloud=True) for identity in range(2)],
-            "instance_links": [{"edge": 0, "cloud": 0}, {"edge": 1, "cloud": 1}],
-        }
-    )
-    return LwdConfig.from_topology("host_topology.yaml", "edge", 0, topology)
+    return LwdConfig.from_topology("host_topology.yaml", "edge", 0, _edge_share_topology())
 
 
 @pytest.fixture(autouse=True)
@@ -275,6 +261,8 @@ def _host_bootstrap(monkeypatch) -> None:
     monkeypatch.setattr(lwd_host_channels, "_UCX_LISTENERS", {})
     monkeypatch.setattr(lwd_host_channels, "_UCX_CHANNELS_INITIALIZED", False)
     monkeypatch.setattr(lwd_host_channels, "LwdUcxListener", _Listener)
+    # The shared cloud listener is created through the backend selector.
+    monkeypatch.setattr(lwd_host_channels._ucx_backend, "listener_class", lambda _backend: _Listener)
     monkeypatch.setattr(lwd_host_channels, "LwdBaseUcxChannelIo", _Io)
     monkeypatch.setattr(lwd_host_channels.torch, "Stream", lambda **_: object())
     monkeypatch.setattr(lwd_host_channels, "_resolve_up_block_mb", lambda: 8)
@@ -291,7 +279,7 @@ def _init(monkeypatch, config: LwdConfig, *, dp_identity: tuple[int, int] = (0, 
         "get_current_vllm_config",
         lambda: SimpleNamespace(
             lwd_config=config,
-            device_config=SimpleNamespace(device="npu"),
+            device_config=SimpleNamespace(device="npu", device_type="npu"),
         ),
     )
     monkeypatch.setattr(lwd_host_channels, "_my_dp_identity", lambda: dp_identity)
@@ -374,12 +362,13 @@ def _run_init(
             connections=connections,
         ),
         parallel_config=SimpleNamespace(data_parallel_rank=dp_rank),
-        device_config=SimpleNamespace(device="npu"),
+        device_config=SimpleNamespace(device="npu", device_type="npu"),
     )
     monkeypatch.setattr(lwd_host_channels, "get_current_vllm_config", lambda: vllm_config)
     monkeypatch.setattr(lwd_host_channels, "get_tensor_model_parallel_rank", lambda: tp_rank)
     monkeypatch.setattr(lwd_host_channels, "_resolve_up_block_mb", lambda: 32)
     monkeypatch.setattr(lwd_host_channels, "LwdUcxListener", fake_listener)
+    monkeypatch.setattr(lwd_host_channels._ucx_backend, "listener_class", lambda _backend: fake_listener)
     monkeypatch.setattr(lwd_host_channels, "LwdBaseUcxChannelIo", _FakeIo)
     monkeypatch.setattr(lwd_host_channels.torch, "Stream", lambda **_: object())
     lwd_host_channels.lwd_init_host_channels()
@@ -391,7 +380,7 @@ def test_two_edges_of_one_cloud_dp_share_one_listener(monkeypatch) -> None:
     _init(monkeypatch, _host_config("cloud"))
 
     assert _Listener.created == [(CLOUD_ADDR, CLOUD_DATA_PORT)]
-    listener = lwd_host_channels._UCX_LISTENERS[(0, 0)]
+    listener = lwd_host_channels._UCX_LISTENERS[_LISTENER_KEY]
     assert listener.started
     ios = lwd_host_channels._UCX_IOS
     assert len(ios) == 4
@@ -710,14 +699,14 @@ def test_runtime_add_refuses_a_cloud_without_a_listener(
 ) -> None:
     """A cloud whose listener vanished refuses a genuinely new connection."""
     listener = _run_cloud_init_with_pair_zero_only(monkeypatch)
-    saved_listener = lwd_host_channels._UCX_LISTENERS.pop((0, 0))
+    saved_listener = lwd_host_channels._UCX_LISTENERS.pop(_LISTENER_KEY)
     assert saved_listener is listener
     try:
         assert lwd_host_channels.lwd_add_runtime_connection(_runtime_add_cloud_connection()) is False
         assert (1, 0, 0, UP, "recv") not in lwd_host_channels._UCX_IOS
         assert len(lwd_host_channels._UCX_IOS) == 2
     finally:
-        lwd_host_channels._UCX_LISTENERS[(0, 0)] = saved_listener
+        lwd_host_channels._UCX_LISTENERS[_LISTENER_KEY] = saved_listener
 
 
 def test_runtime_add_cloud_retries_after_down_failure_without_duplicate_tokens(
