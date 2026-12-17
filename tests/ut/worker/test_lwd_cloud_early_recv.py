@@ -207,6 +207,7 @@ class FakeDataPlane:
         self.error: RuntimeError | None = None
         self.errors: dict[object, RuntimeError] = {}
         self.aborted_connections: list[object] = []
+        self.reset_connections: list[object] = []
 
     def submit_recv(self, request: object) -> FakeFuture:
         error = self.errors.get(request.connection, self.error)
@@ -219,6 +220,9 @@ class FakeDataPlane:
 
     def abort_connection(self, connection: object, error: RuntimeError) -> None:
         self.aborted_connections.append(connection)
+
+    def reset_connection(self, connection: object) -> None:
+        self.reset_connections.append(connection)
 
 
 class FakeDoneMq:
@@ -308,6 +312,8 @@ def worker(monkeypatch: pytest.MonkeyPatch):
     instance.device = "cpu"
     instance.rank = 0
     instance._lwd_dp_idx = 0
+    instance._lwd_is_early_recv_endpoint = True
+    instance._lwd_dynamic_membership = False
     instance._lwd_up_layout = up_payload.LwdUpPayloadLayout(hidden_size=4)
     instance._lwd_up_hidden_size = instance._lwd_up_layout.hidden_size
     instance._lwd_up_tail_sizes = instance._lwd_up_layout.tail_sizes_per_token
@@ -1122,6 +1128,7 @@ def test_sidecar_reregistration_allows_reused_seqno_zero(worker, monkeypatch: py
     worker._report_irecv_completions()
 
     assert resets == [DEFAULT_CONNECTION]
+    assert worker._data_plane.reset_connections == [DEFAULT_CONNECTION]
     assert len(worker._data_plane.requests) == 2
     assert worker._irecv_done_mqs[DEFAULT_CONNECTION].items[-1] == (
         (DEFAULT_CONNECTION, lwd_types.LwdChannelType.UP, 0),

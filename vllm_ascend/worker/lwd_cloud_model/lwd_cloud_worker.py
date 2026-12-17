@@ -494,6 +494,7 @@ class LwdCloudWorker(LwdWorkerBase):
                 mq = mqs.pop(connection_id, None)
                 if mq is not None:
                     mq.shutdown()
+            self._irecv_hint_handles.pop(connection_id, None)
         self._lwd_connections = tuple(item for item in self._lwd_connections if item != connection_id)
         self._lwd_early_recv_connections = tuple(
             item for item in self._lwd_early_recv_connections if item != connection_id

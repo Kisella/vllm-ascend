@@ -32,9 +32,7 @@ class _ConnectionId:
 
 
 class _HostChannels:
-    def __init__(
-        self, *, has_io: bool, has_listener: bool, retire_result: bool = True
-    ) -> None:
+    def __init__(self, *, has_io: bool, has_listener: bool, retire_result: bool = True) -> None:
         self._UCX_IOS = {0: object()} if has_io else {}
         self._UCX_LISTENERS = {0: object()} if has_listener else {}
         self.built: list[_ConnectionId] = []
@@ -74,6 +72,8 @@ def _extract_worker() -> tuple[type, dict]:
         "_early_recv_drop_locked",
         "_early_recv_drain_retiring",
         "_lwd_early_recv_loop",
+        "_close_retired_connection_mqs",
+        "_shutdown_connection_mqs",
     }
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in method_names]
     smoke = ast.ClassDef(
@@ -113,7 +113,6 @@ def _extract_worker() -> tuple[type, dict]:
         "_LWD_EARLY_RECV_DEQUEUE_TIMEOUT_S": 0.0,
         "_LWD_EARLY_RECV_ERROR_SLEEP_S": 0.0,
         "_LWD_EARLY_RECV_LOOP_SLEEP_S": 0.001,
-        "lwd_get_data_plane": lambda: pytest.fail("unexpected data-plane reset"),
         "_LWD_SHUTDOWN_TIMEOUT_S": 5.0,
         "_LWD_EARLY_RECV_MAX_INFLIGHT": 2,
     }
@@ -276,6 +275,8 @@ def test_zero_connection_endpoint_accepts_its_first_runtime_mq(
     worker._lwd_is_early_recv_endpoint = True
     worker._irecv_hint_mqs = {}
     worker._irecv_done_mqs = {}
+    worker._irecv_hint_handles = {}
+    worker._lwd_early_recv_thread = None
 
     handle = worker.lwd_attach_runtime_connection_mqs(OWN_DP, "hint-handle")
 
@@ -308,6 +309,7 @@ def test_runtime_removal_closes_ucx_before_draining_and_closing_mqs(
     worker.drop_connection_early_recv = drop_and_drain
     worker._irecv_hint_mqs = {OWN_DP: types.SimpleNamespace(shutdown=lambda: None)}
     worker._irecv_done_mqs = {OWN_DP: types.SimpleNamespace(shutdown=lambda: None)}
+    worker._irecv_hint_handles = {OWN_DP: "hint-handle"}
     worker._lwd_up_src_ranks = {OWN_DP: 0}
     worker._lwd_down_next_seqno = {OWN_DP: 0}
     monkeypatch.setitem(
@@ -320,6 +322,7 @@ def test_runtime_removal_closes_ucx_before_draining_and_closing_mqs(
     assert events == ["close", "abort"]
     assert worker._lwd_connections == ()
     assert worker._lwd_early_recv_connections == ()
+    assert worker._irecv_hint_handles == {}
 
 
 def test_prepare_reset_clears_early_recv_and_data_plane_failure_state(
