@@ -123,7 +123,6 @@ def _cloud_share_topology(*, sidecar: bool = False) -> LwdTopology:
     return LwdTopology.from_dict(
         {
             "deployment": {
-                "mode": 0,
                 "scene": "lwd_cluster",
                 "edges_num": 2,
                 "clouds_num": 1,
@@ -193,7 +192,6 @@ def _host_config(role: str, *, deployment: str = "in_process") -> LwdConfig:
     topology = LwdTopology.from_dict(
         {
             "deployment": {
-                "mode": 0,
                 "scene": "lwd_cluster",
                 "edges_num": edges,
                 "clouds_num": clouds,
@@ -231,7 +229,6 @@ def _single_instance_config(role: str, *, dp_count: int = 2) -> LwdConfig:
     topology = LwdTopology.from_dict(
         {
             "deployment": {
-                "mode": 0,
                 "scene": "lwd_cluster",
                 "edges_num": 1,
                 "clouds_num": 1,
@@ -300,7 +297,6 @@ def _edge_share_topology() -> LwdTopology:
     return LwdTopology.from_dict(
         {
             "deployment": {
-                "mode": 0,
                 "scene": "edge_share",
                 "edges_num": 2,
                 "clouds_num": 2,
