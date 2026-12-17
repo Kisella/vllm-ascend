@@ -364,6 +364,7 @@ def _run_init(
             topology=topology,
             role=role,
             instance_id=instance_id,
+            instance=SimpleNamespace(name=None),
             connections=connections,
         ),
         parallel_config=SimpleNamespace(data_parallel_rank=dp_rank),
