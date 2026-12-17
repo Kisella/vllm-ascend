@@ -221,7 +221,13 @@ class LwdCloudWorker(LwdWorkerBase):
             self._lwd_cloud_flush_finished(scheduler_output.finished_req_ids)
 
         lwd_get_data_plane().poll_completions()  # lazy keepalive reap
-        return super().execute_model(scheduler_output)
+        output = super().execute_model(scheduler_output)
+        # Reads the index probe buffer once per step; a no-op unless
+        # VLLM_LWD_INDEX_GUARD=probe.
+        from vllm.v1.lwd_observability.lwd_index_guard import lwd_flush_index_probe
+
+        lwd_flush_index_probe()
+        return output
 
     def _lwd_up_post_recvs(self, scheduler_output: SchedulerOutput) -> None:
         """Apply abort notices carried by normal or abort-only scheduler batches."""
